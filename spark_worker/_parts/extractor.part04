@@ -55,14 +55,14 @@ def capture_and_pdf(segments, seg_obj, dt):
             crop=np.ascontiguousarray(fr[py0:py1,px0:px1]); sc=sharpness(crop)
             if sc>best_s: best,best_s,best_t=crop,sc,t
         if best is None: continue
-        out=add_credit(best,best_t) if STAMP_CREDIT else best
-        name=f"slide_{i:03d}_{fmt_t(s['t_start']).replace(':','-')}.png"; path=OUTPUT_DIR/name
+        out=add_credit(best,best_t + SOURCE_OFFSET_SECONDS) if STAMP_CREDIT else best
+        name=f"slide_{i:03d}_{fmt_t(s['t_start'] + SOURCE_OFFSET_SECONDS).replace(':','-')}.png"; path=OUTPUT_DIR/name
         cv2.imwrite(str(path),out,[cv2.IMWRITE_PNG_COMPRESSION,PNG_COMPRESSION])
-        captures.append({"index":i,"file":str(path),"start":fmt_t(s["t_start"]),"end":fmt_t(s["t_last"]),
-            "start_seconds":round(s["t_start"],2),"end_seconds":round(s["t_last"],2),"duration_seconds":round(s["duration"],2),
-            "captured_at":fmt_t(best_t),"captured_at_seconds":round(best_t,2),"animation_steps":s["builds"],"sharpness":round(best_s,6),
+        captures.append({"index":i,"file":str(path),"start":fmt_t(s["t_start"] + SOURCE_OFFSET_SECONDS),"end":fmt_t(s["t_last"] + SOURCE_OFFSET_SECONDS),
+            "start_seconds":round(s["t_start"] + SOURCE_OFFSET_SECONDS,2),"end_seconds":round(s["t_last"] + SOURCE_OFFSET_SECONDS,2),"duration_seconds":round(s["duration"],2),
+            "captured_at":fmt_t(best_t + SOURCE_OFFSET_SECONDS),"captured_at_seconds":round(best_t + SOURCE_OFFSET_SECONDS,2),"animation_steps":s["builds"],"sharpness":round(best_s,6),
             "box_fractions":[round(v,4) for v in s["box"]],"crop_pixels":[px0,py0,px1,py1],"size":[px1-px0,py1-py0],
-            "credit":f'© {VIDEO_URL} — "{VIDEO_TITLE}" — t={fmt_t(best_t)}',
+            "credit":f'© {VIDEO_URL} — "{VIDEO_TITLE}" — t={fmt_t(best_t + SOURCE_OFFSET_SECONDS)}',
             "high_sensitivity":bool(s.get("high_sensitivity",False)),
             "changed_fraction":round(float(s.get("changed_fraction",0.0)),4) if s.get("high_sensitivity") else None})
         write_status("pass_c", 76 + 18*((i+1)/total), f"Pass C: capturando slide {i+1}/{total}", slides_detected=len(captures))
@@ -88,9 +88,17 @@ def main():
     ap.add_argument("--max-height",type=int,default=1080)
     ap.add_argument("--speed",type=float,default=1.0,help="Analysis speed factor (0.25-2.0); 1.0 preserves legacy settings.")
     ap.add_argument("--high-sensitivity",type=int,choices=(0,1),default=0)
+    ap.add_argument("--start-minute",type=float,default=None)
+    ap.add_argument("--end-minute",type=float,default=None)
     args=ap.parse_args()
     if not math.isfinite(args.speed) or not 0.25 <= args.speed <= 2.0:
         ap.error("--speed must be between 0.25 and 2.0")
+    if (args.start_minute is None) != (args.end_minute is None):
+        ap.error("Start and end minutes must be supplied together")
+    if args.start_minute is not None and not (math.isfinite(args.start_minute) and math.isfinite(args.end_minute) and 0 <= args.start_minute < args.end_minute and args.end_minute-args.start_minute < 120):
+        ap.error("Segment must be shorter than 120 minutes")
+    global SOURCE_OFFSET_SECONDS
+    SOURCE_OFFSET_SECONDS = (args.start_minute or 0) * 60
     global ANALYSIS_SPEED, ANALYSIS_FPS
     ANALYSIS_SPEED = args.speed
     ANALYSIS_FPS = 2.0 / ANALYSIS_SPEED
@@ -101,8 +109,10 @@ def main():
     try:
         write_status("starting",1,"Preparando entorno")
         require_tools(); init_gpu()
-        SRC,info=download_source(VIDEO_URL,WORK_DIR,MAX_HEIGHT); VIDEO_TITLE=info.get("title") or "YouTube video"
+        SRC,info=download_source(VIDEO_URL,WORK_DIR,MAX_HEIGHT,args.start_minute,args.end_minute); VIDEO_TITLE=info.get("title") or "YouTube video"
         NATIVE_W,NATIVE_H,DURATION=probe_source(SRC)
+        if DURATION >= 120 * 60:
+            raise RuntimeError("Downloaded segment must be shorter than 120 minutes")
         write_status("probe",10,f"Video listo: {VIDEO_TITLE}",title=VIDEO_TITLE,duration_seconds=DURATION,native_resolution=[NATIVE_W,NATIVE_H])
         choose_decoder(); build_content_mask()
         segments,seg_obj,dt=analyze(); segments,_=enforce_layout(segments)
