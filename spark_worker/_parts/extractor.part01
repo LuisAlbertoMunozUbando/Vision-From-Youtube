@@ -92,6 +92,7 @@ VIDEO_TITLE = "YouTube video"
 NATIVE_W = 0
 NATIVE_H = 0
 DURATION = 0.0
+SOURCE_OFFSET_SECONDS = 0.0
 MAX_HEIGHT = 1080
 OUTPUT_DIR = Path("slides_out")
 WORK_DIR = Path("slide_work")
@@ -184,15 +185,22 @@ def get_video_metadata(url: str, max_minutes: int) -> dict:
     return info
 
 
-def download_source(url: str, work_dir: Path, max_height: int) -> tuple[str, dict]:
-    info = get_video_metadata(url, int(os.getenv("MAX_VIDEO_MINUTES", "180")))
+def download_source(url: str, work_dir: Path, max_height: int, start_minute=None, end_minute=None) -> tuple[str, dict]:
+    windowed = start_minute is not None
+    info = get_video_metadata(url, 0 if windowed else 120)
+    duration = float(info.get("duration") or 0)
+    if windowed and duration > 0 and end_minute * 60 > duration + 1:
+        raise RuntimeError("Selected segment ends after the source video.")
     fmt = f"bv*[height<={max_height}]+ba/b[height<={max_height}]/bv*+ba/b"
     out_tpl = str(work_dir / "source.%(ext)s")
     cmd = yt_dlp_base() + [
         "-f", fmt, "--merge-output-format", "mkv",
         "--write-info-json", "-o", out_tpl, url,
     ]
-    write_status("download", 3, "Descargando video de YouTube", title=info.get("title"))
+    if windowed:
+        begin, finish = start_minute * 60, end_minute * 60
+        cmd += ["--download-sections", f"*{begin:.3f}-{finish:.3f}", "--force-keyframes-at-cuts"]
+    write_status("download", 3, "Descargando segmento de YouTube" if windowed else "Descargando video de YouTube", title=info.get("title"))
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         detail = (r.stderr or r.stdout or "unknown yt-dlp error").strip()
