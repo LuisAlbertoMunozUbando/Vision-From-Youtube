@@ -43,6 +43,8 @@ class JobRequest(BaseModel):
     newsletter: bool = False
     speed: float = Field(default=1.0, ge=0.25, le=2.0)
     high_sensitivity: bool = False
+    start_minute: Optional[float] = Field(default=None, ge=0)
+    end_minute: Optional[float] = Field(default=None, ge=0)
 
 
 class JobResponse(BaseModel):
@@ -188,6 +190,8 @@ def run_job(job_id: str):
         "--speed", str(state.get("speed", 1.0)),
         "--high-sensitivity", "1" if state.get("high_sensitivity", False) else "0",
     ]
+    if state.get("start_minute") is not None:
+        cmd += ["--start-minute", str(state["start_minute"]), "--end-minute", str(state["end_minute"]) ]
     env = os.environ.copy()
     try:
         with log_path.open("w", encoding="utf-8") as log:
@@ -288,6 +292,10 @@ def create_job(req: JobRequest):
         raise HTTPException(400, "Only https://youtube.com and https://youtu.be URLs are accepted")
     if not valid_email(email):
         raise HTTPException(400, "A valid email address is required")
+    if (req.start_minute is None) != (req.end_minute is None):
+        raise HTTPException(400, 'Start and end minutes must both be supplied')
+    if req.start_minute is not None and not (0 <= req.start_minute < req.end_minute and req.end_minute-req.start_minute < 120):
+        raise HTTPException(400, 'Segment must be shorter than 120 minutes')
     if job_queue.full():
         raise HTTPException(429, "Spark queue is full; try again later")
     jid = uuid.uuid4().hex
@@ -299,6 +307,8 @@ def create_job(req: JobRequest):
         "newsletter": False,
         "speed": req.speed,
         "high_sensitivity": req.high_sensitivity,
+        "start_minute": req.start_minute,
+        "end_minute": req.end_minute,
         "status": "queued",
         "progress": 0,
         "stage": "queued",

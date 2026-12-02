@@ -26,6 +26,9 @@ function errorMessage(payload: any, fallback = 'No fue posible crear el trabajo'
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const hasStart = body.start_minute != null, hasEnd = body.end_minute != null;
+    const start = Number(body.start_minute), end = Number(body.end_minute);
+    if (hasStart !== hasEnd || (hasStart && (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end-start >= 120))) return Response.json({error:'Invalid video segment; must be shorter than 120 minutes'},{status:400});
     const upstream = await sparkFetch('/v1/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -35,6 +38,8 @@ export async function POST(request: Request) {
         high_sensitivity: Boolean(body.high_sensitivity),
         email: body.email,
         newsletter: Boolean(body.newsletter),
+        start_minute: hasStart?start:null,
+        end_minute: hasEnd?end:null,
       }),
     }, 30_000);
 

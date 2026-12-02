@@ -8,7 +8,7 @@ type Lang = 'en'|'es';
 const text = {
   en: {
     lede:'Paste the link to a public YouTube talk. The NVIDIA DGX Spark detects presentation slides, removes repetitions, keeps the most complete animation state, and generates a PDF with provenance and timestamps.',
-    yt:'YouTube link', speed:'Analysis speed', speedHelp:'1× = standard analysis; 0.5× = denser sampling and shorter slide exposure requirements; 2× = faster, less sensitive analysis.', high:'High Sensitivity', highHelp:'Also keep a frame when the image changes by no more than about 10% for 4.5 seconds. Useful for brief or hard-to-detect slides.', email:'Email to identify your PDF', send:'Extract slides', sending:'Submitting…',
+    yt:'YouTube link', clip:'Video segment (optional)', start:'Start minute', end:'End minute', clipHelp:'Choose a segment shorter than 120 minutes. Leave blank to process a video shorter than 120 minutes.', clipError:'Enter both minutes and choose a segment shorter than 120 minutes.', speed:'Analysis speed', speedHelp:'1× = standard analysis; 0.5× = denser sampling and shorter slide exposure requirements; 2× = faster, less sensitive analysis.', high:'High Sensitivity', highHelp:'Also keep a frame when the image changes by no more than about 10% for 4.5 seconds. Useful for brief or hard-to-detect slides.', email:'Email to identify your PDF', send:'Extract slides', sending:'Submitting…',
     note:'Your email is used only to identify and name the PDF. No email is sent.', process:'Processing video', queue:'Queued', slides:'slides detected.',
     ready:'PDF ready', download:'Download PDF', drive:'Open Google Drive copy', delivery:'We try to start the download automatically. If your browser blocks it, click “Download PDF”.',
     gpu:'Local GPU', gpuText:'NVDEC + PyTorch/CUDA on the DGX Spark.', llm:'No LLM', llmText:'Deterministic visual detection with no AI-token consumption.',
@@ -17,7 +17,7 @@ const text = {
   },
   es: {
     lede:'Pega el enlace de una charla pública de YouTube. La NVIDIA DGX Spark detecta las diapositivas, elimina repeticiones, conserva la versión más completa de las animaciones y genera un PDF con procedencia y timestamps.',
-    yt:'Enlace de YouTube', speed:'Velocidad de análisis', speedHelp:'1× = análisis normal; 0.5× = más muestreo y menor tiempo de exposición exigido; 2× = análisis más rápido y menos sensible.', high:'High Sensitivity', highHelp:'También conserva una imagen cuando cambia como máximo ~10% durante 4.5 segundos. Útil para slides breves o difíciles de detectar.', email:'Email para identificar tu PDF', send:'Extraer slides', sending:'Enviando…',
+    yt:'Enlace de YouTube', clip:'Segmento del video (opcional)', start:'Minuto inicial', end:'Minuto final', clipHelp:'Selecciona un segmento menor de 120 minutos. Deja los campos vacíos para videos de menos de 120 minutos.', clipError:'Indica ambos minutos y selecciona un segmento menor de 120 minutos.', speed:'Velocidad de análisis', speedHelp:'1× = análisis normal; 0.5× = más muestreo y menor tiempo de exposición exigido; 2× = análisis más rápido y menos sensible.', high:'High Sensitivity', highHelp:'También conserva una imagen cuando cambia como máximo ~10% durante 4.5 segundos. Útil para slides breves o difíciles de detectar.', email:'Email para identificar tu PDF', send:'Extraer slides', sending:'Enviando…',
     note:'El email se usa únicamente para identificar y nombrar tu PDF. No se envía correo.', process:'Procesando video', queue:'En cola', slides:'slides detectados.',
     ready:'PDF listo', download:'Descargar PDF', drive:'Abrir copia en Google Drive', delivery:'Intentamos iniciar la descarga automáticamente. Si el navegador la bloquea, pulsa “Descargar PDF”.',
     gpu:'GPU local', gpuText:'NVDEC + PyTorch/CUDA en la DGX Spark.', llm:'Sin LLM', llmText:'Detección visual determinista, sin consumo de tokens de IA.',
@@ -42,6 +42,8 @@ const statusText = {
 export default function Home() {
   const [url,setUrl] = useState('');
   const [email,setEmail] = useState('');
+  const [startMinute,setStartMinute] = useState('');
+  const [endMinute,setEndMinute] = useState('');
   const [speed,setSpeed] = useState(1);
   const [highSensitivity,setHighSensitivity] = useState(false);
   const [job,setJob] = useState<Job|null>(null);
@@ -63,9 +65,14 @@ export default function Home() {
   },[lang]);
 
   async function submit(e:FormEvent) {
-    e.preventDefault(); setError(''); setBusy(true); setJob(null); downloadedJob.current=null;
+    e.preventDefault(); setError('');
+    const hasStart = startMinute.trim() !== '';
+    const hasEnd = endMinute.trim() !== '';
+    const start = Number(startMinute), end = Number(endMinute);
+    if (hasStart !== hasEnd || (hasStart && (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end-start >= 120))) {setError(t.clipError); return;}
+    setBusy(true); setJob(null); downloadedJob.current=null;
     try {
-      const r = await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({youtube_url:url.trim(),email:email.trim(),speed,high_sensitivity:highSensitivity})});
+      const r = await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({youtube_url:url.trim(),email:email.trim(),speed,high_sensitivity:highSensitivity,start_minute:hasStart?start:null,end_minute:hasEnd?end:null})});
       const body = await r.json();
       if (!r.ok) throw new Error(readableError(body,t.createError));
       setJob(body);
@@ -110,6 +117,9 @@ export default function Home() {
       <form onSubmit={submit} className="card form">
         <label htmlFor="youtube">{t.yt}</label>
         <input id="youtube" type="url" inputMode="url" placeholder="https://www.youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)} required/>
+        <label className="fieldLabel">{t.clip}</label>
+        <div className="clipFields"><div><label htmlFor="startMinute">{t.start}</label><input id="startMinute" type="number" min="0" step="any" placeholder="0" value={startMinute} onChange={e=>setStartMinute(e.target.value)}/></div><div><label htmlFor="endMinute">{t.end}</label><input id="endMinute" type="number" min="0" step="any" placeholder="119" value={endMinute} onChange={e=>setEndMinute(e.target.value)}/></div></div>
+        <small>{t.clipHelp}</small>
         <label htmlFor="speed" className="fieldLabel">{t.speed}: <strong>{speed.toFixed(2).replace(/\.00$/, '')}×</strong></label>
         <input id="speed" type="range" min="0.25" max="2" step="0.25" value={speed} onChange={e=>setSpeed(Number(e.target.value))} aria-valuetext={`${speed}×`}/>
         <small>{t.speedHelp}</small>
